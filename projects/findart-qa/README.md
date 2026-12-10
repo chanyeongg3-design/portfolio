@@ -76,7 +76,35 @@ Dev 120에서 확정된 **`M1_hybrid_wide_top3`** 입력(200문항, `in_contexts
 
 ---
 
-## 5. 기술 스택 및 주요 산출물
+## 5. 멀티 AI 에이전트 협업 및 실험 자동화 워크플로우
+
+단순히 코드를 생성받는 수준을 넘어, **Antigravity · Claude Code · Codex**를 역할별로 분업하고 검증 게이트를 붙여 **대규모 RAG·SFT 실험(총 1,000건 이상 추론·채점)을 재현 가능하게 자동화**했습니다.
+
+```mermaid
+flowchart LR
+    A["Antigravity\n(설계 · 로컬 Stage 1 검색\nColab L4 자동화 · 공식 집계)"] -->|고정 inputs.jsonl| B["Colab Pro L4\n(체크포인트 · Resume 추론)"]
+    B -->|predictions.jsonl| C["evaluate.py prepare\n(채점 패킷화 · 샤딩)"]
+    C -->|병렬 워커 2~12분할| D["Claude Code / Codex\n(단일 심판관 pure_llm 채점\n+ grade_pure_llm 자동 검증)"]
+    D -->|VALIDATED JSONL| A
+    A -->|AI_HANDOFF_STATE.md| E["에이전트 간 인수인계\n(test-200 3-Arm 이어달리기)"]
+```
+
+### 에이전트별 역할 분담
+| 에이전트 | 담당 역할 | 실제 수행 내용 |
+| :--- | :--- | :--- |
+| **Antigravity** | **메인 설계 · 구현 · 오케스트레이션** | `train-dev` 데이터 분석, `M1_hybrid` / `M1_hybrid_wide_top3` / `MT3` 파이프라인 구현, 브라우저 에이전트를 통한 Colab L4 추론·런타임 유지, 공식 `score`/`compare` 집계 및 리포트 작성 |
+| **Claude Code (`claude-opus-5-5`)** | **병렬 블라인드 채점 · `test-200` 완주** | Dev 120(`Base`/`v14`/`M1`/`wide_top3`/`Hard Filter`) + `MT3` 75턴 + **`test-200` 3-Arm(600건)**의 `pure_llm` 6-Anchor 병렬 채점 및 `test-200` 최종 실험 실행 |
+| **Codex (`gpt-6.2-sol`)** | **초기 SFT·RAG 단일 기준 채점** | SFT `Model A~H` (Dev 90, 14개 체크포인트) 및 초기 Stage 2 RAG 4종(Dev 100) 단일 심판관 채점 |
+
+### AI 협업 과정에서 직접 설계한 품질·재현성 안전장치
+1. **단일 심판관 원칙 (Judge Consistency)**: 비교 대상 간 채점 편향을 없애기 위해 한 비교 실험 내에서는 반드시 하나의 Judge 모델(`claude-opus-5-5 medium` 또는 `gpt-6.2-sol medium`)로 통일했습니다.
+2. **자동 검증 게이트 (`grade_pure_llm`)**: LLM 채점 출력을 그대로 신뢰하지 않고, 모든 샤드에서 필수 스키마와 원문 인용(`answer_quote`/`evidence`) 검증을 통과해 `VALIDATED N`이 출력될 때만 최종 집계에 반영했습니다.
+3. **체크포인트 & Incremental 평가**: Colab L4 장시간 추론 시 Google Drive에 매 1건 `flush()` + `os.fsync()` 및 `done_qids` 자동 이어쓰기(Resume)를 적용해 끊김 손실을 0으로 만들었고, Hard Filter 검증에서는 `context_sha256`가 바뀐 **11건만** 재추론·재채점해 전체 검증 시간을 `~70분 → ~10분`으로 단축했습니다.
+4. **에이전트 간 인수인계 문서화 (`AI_HANDOFF_STATE.md`)**: 무누수 격리 규칙, 모델 리비전, `MAX_SEQ_LENGTH=12288` 가드, 산출물 경로를 표준 문서로 남겨 Antigravity에서 Claude Code로 끊김 없이 `test-200` 3-Arm 평가를 이어갈 수 있도록 구성했습니다.
+
+---
+
+## 6. 기술 스택 및 주요 산출물
 
 - **언어 / 프레임워크**: Python 3.12, PyTorch, Unsloth (`4-bit NF4` / `BF16`), PEFT (QLoRA), Hugging Face Transformers
 - **검색 / 평가**: Kiwi 형태소 분석기, `rank_bm25`, `BAAI/bge-m3`, `BAAI/bge-reranker-v2-m3`, `pure_llm` 6-Anchor 평가 하네스
